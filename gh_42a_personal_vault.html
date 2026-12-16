@@ -1,0 +1,2077 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
+  <meta name="referrer" content="no-referrer" />
+  <title>GH-42A — Private Personal Vault</title>
+  <meta name="description" content="GH-42A: Zero-knowledge, owner-locked personal file and note vault." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            vault: {
+              bg: '#0b0c10',
+              card: '#14161d',
+              cardHover: '#191c25',
+              border: '#232734',
+              input: '#0e1016',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #0b0c10;
+      color: #f1f5f9;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden;
+    }
+
+    .vault-card {
+      background-color: #14161d;
+      border: 1px solid #232734;
+      transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .vault-card:hover {
+      border-color: #33394d;
+    }
+
+    .dropzone-active {
+      border-color: #22d3ee !important;
+      background-color: rgba(34, 211, 238, 0.05) !important;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b0c10;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #232734;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #33394d;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-cyan-400/20 selection:text-cyan-300">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200">
+    <div class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#14161d] border border-[#232734] shadow-2xl text-xs font-mono text-slate-200">
+      <span id="toast-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+      <span id="toast-msg">Notification</span>
+    </div>
+  </div>
+
+  <!-- Custom Confirmation Modal (Replaces window.confirm) -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-2xl bg-[#14161d] border border-[#232734] p-6 shadow-2xl space-y-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+        </div>
+        <h3 id="confirm-title" class="text-base font-semibold text-white">Confirm Action</h3>
+      </div>
+      <p id="confirm-desc" class="text-sm text-slate-400 leading-relaxed">
+        Are you sure you want to proceed?
+      </p>
+      <div class="flex items-center justify-end gap-2.5 pt-2">
+        <button type="button" id="confirm-cancel-btn" class="px-4 py-2 rounded-xl text-xs font-medium bg-[#0e1016] text-slate-300 border border-[#232734] hover:border-slate-600 transition-colors">
+          Cancel
+        </button>
+        <button type="button" id="confirm-ok-btn" class="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-500 text-white hover:bg-rose-400 transition-colors">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inline Decrypted Preview Modal -->
+  <div id="preview-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+    <div class="w-full max-w-4xl rounded-2xl bg-[#14161d] border border-[#232734] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-[#232734] bg-[#0e1016]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="preview-enc-badge" class="hidden shrink-0 px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-400/10 text-emerald-300 border border-emerald-400/25">AES-256 DECRYPTED</span>
+          <h3 id="preview-title" class="text-sm font-semibold text-white truncate">Preview</h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="preview-download-btn" class="px-3 py-1.5 rounded-lg text-xs font-mono bg-cyan-400/10 text-cyan-300 border border-cyan-400/25 hover:bg-cyan-400 hover:text-[#0b0c10] transition-colors">
+            Download
+          </button>
+          <button type="button" id="close-preview-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="preview-body" class="p-4 sm:p-6 overflow-auto flex items-center justify-center bg-[#0b0c10] min-h-[260px]">
+        <!-- Dynamic decrypted preview content -->
+      </div>
+    </div>
+  </div>
+
+  <!-- 3-Tab Security Center Modal -->
+  <div id="security-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div class="w-full max-w-2xl rounded-2xl bg-[#14161d] border border-[#232734] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-6 py-4 border-b border-[#232734]">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-emerald-400/10 border border-emerald-400/25 flex items-center justify-center text-emerald-400">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+          </div>
+          <div>
+            <h3 class="text-base font-semibold text-white">GH-42A Security Center</h3>
+            <p class="text-[11px] font-mono text-slate-400">Zero-Knowledge &amp; Perimeter Controls</p>
+          </div>
+        </div>
+        <button type="button" id="close-security-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 3 Tabs Bar -->
+      <div class="flex items-center gap-1 px-6 pt-3 border-b border-[#232734] bg-[#0e1016]/60 overflow-x-auto">
+        <button type="button" data-sec-tab="status" class="sec-tab-btn px-3.5 py-2.5 text-xs font-mono font-semibold text-cyan-300 border-b-2 border-cyan-400 whitespace-nowrap">
+          Status &amp; Controls
+        </button>
+        <button type="button" data-sec-tab="audit" class="sec-tab-btn px-3.5 py-2.5 text-xs font-mono font-medium text-slate-400 border-b-2 border-transparent hover:text-slate-200 whitespace-nowrap">
+          Audit Log
+        </button>
+        <button type="button" data-sec-tab="rules" class="sec-tab-btn px-3.5 py-2.5 text-xs font-mono font-medium text-slate-400 border-b-2 border-transparent hover:text-slate-200 whitespace-nowrap">
+          Server Rules &amp; Headers
+        </button>
+      </div>
+
+      <!-- Tab Panels Container -->
+      <div class="p-6 overflow-y-auto space-y-5 flex-1">
+
+        <!-- TAB 1: Status & Controls -->
+        <div id="sec-panel-status" class="sec-panel space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="p-3.5 rounded-xl bg-[#0e1016] border border-[#232734] space-y-1">
+              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span>SINGLE-OWNER LOCK</span>
+                <span class="text-emerald-400">ACTIVE</span>
+              </div>
+              <div id="sec-owner-uid" class="font-mono text-xs text-cyan-300 break-all select-all">—</div>
+              <div id="sec-owner-email" class="font-mono text-[11px] text-slate-500 truncate">—</div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-[#0e1016] border border-[#232734] space-y-1">
+              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span>CRYPTO ENGINE</span>
+                <span class="text-emerald-400">RAM KEY LOADED</span>
+              </div>
+              <div class="font-mono text-xs text-white">AES-256-GCM + PBKDF2</div>
+              <div class="font-mono text-[11px] text-slate-500">100,000 SHA-256 iterations</div>
+            </div>
+          </div>
+
+          <!-- Auto-Lock Inactivity Setting -->
+          <div class="p-4 rounded-xl bg-[#0e1016] border border-[#232734] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="text-xs font-semibold text-white">Auto-Lock Inactivity Timer</div>
+              <div class="text-[11px] text-slate-400">Wipes encryption key from RAM after idle period (or press Ctrl+L anytime).</div>
+            </div>
+            <select id="autolock-select" class="px-3 py-2 rounded-xl bg-[#14161d] border border-[#232734] text-xs font-mono text-cyan-300 focus:outline-none focus:border-cyan-400">
+              <option value="120000">2 Minutes</option>
+              <option value="300000" selected>5 Minutes</option>
+              <option value="900000">15 Minutes</option>
+              <option value="0">Off</option>
+            </select>
+          </div>
+
+          <!-- Reset Ownership Danger Zone -->
+          <div class="p-4 rounded-xl bg-rose-500/5 border border-rose-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="text-xs font-semibold text-rose-300">Reset Vault Ownership &amp; Passcode</div>
+              <div class="text-[11px] text-slate-400">Clears owner lock and passcode verifier. Next login claims ownership.</div>
+            </div>
+            <button type="button" id="reset-owner-btn" class="shrink-0 px-3.5 py-2 rounded-xl text-xs font-mono font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500 hover:text-white transition-all">
+              Reset Lock
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 2: Security Audit Log -->
+        <div id="sec-panel-audit" class="sec-panel hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono text-slate-400">RECENT VAULT SECURITY EVENTS</span>
+            <span id="audit-count-badge" class="text-[11px] font-mono text-cyan-300">0 events</span>
+          </div>
+          <div id="audit-log-list" class="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <div class="text-xs font-mono text-slate-500 py-6 text-center">Loading audit trail...</div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Server Rules & Headers -->
+        <div id="sec-panel-rules" class="sec-panel hidden space-y-4">
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Deploy these production rules in your Firebase Console and Cloudflare Pages project to enforce strict server-side isolation for your exact UID.
+          </p>
+
+          <!-- Firestore Rules -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-mono font-semibold text-cyan-300">firestore.rules</span>
+              <button type="button" data-copy-target="code-firestore-rules" class="copy-code-btn px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#0e1016] text-slate-300 border border-[#232734] hover:border-cyan-400/40">
+                Copy Rules
+              </button>
+            </div>
+            <pre id="code-firestore-rules" class="p-3 rounded-xl bg-[#0b0c10] border border-[#232734] text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed"></pre>
+          </div>
+
+          <!-- Storage Rules -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-mono font-semibold text-emerald-300">storage.rules</span>
+              <button type="button" data-copy-target="code-storage-rules" class="copy-code-btn px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#0e1016] text-slate-300 border border-[#232734] hover:border-emerald-400/40">
+                Copy Rules
+              </button>
+            </div>
+            <pre id="code-storage-rules" class="p-3 rounded-xl bg-[#0b0c10] border border-[#232734] text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed"></pre>
+          </div>
+
+          <!-- Cloudflare Pages _headers -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-mono font-semibold text-amber-300">_headers (Cloudflare Pages)</span>
+              <button type="button" data-copy-target="code-cf-headers" class="copy-code-btn px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#0e1016] text-slate-300 border border-[#232734] hover:border-amber-400/40">
+                Copy Headers
+              </button>
+            </div>
+            <pre id="code-cf-headers" class="p-3 rounded-xl bg-[#0b0c10] border border-[#232734] text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed">/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+  Permissions-Policy: camera=(), microphone=(), geolocation=()</pre>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 w-full bg-[#0b0c10]/90 backdrop-blur-md border-b border-[#232734]">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      
+      <!-- Left: Brand & Lock Badge -->
+      <div class="flex items-center gap-2.5 sm:gap-3">
+        <div class="w-8 h-8 rounded-lg bg-cyan-400/10 border border-cyan-400/25 flex items-center justify-center text-cyan-400">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+        </div>
+        <span class="font-bold tracking-tight text-base sm:text-lg text-white">GH-42A</span>
+        
+        <span id="vault-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-[#14161d] border border-[#232734] text-slate-400 transition-colors">
+          <span id="status-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          <span id="status-text">INITIALIZING</span>
+        </span>
+      </div>
+
+      <!-- Right: Storage Counter, Lock Vault (Ctrl+L), Security Center & Sign Out -->
+      <div id="header-owner-controls" class="hidden items-center gap-2 sm:gap-3">
+        <div class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#14161d] border border-[#232734] text-xs font-mono">
+          <span class="text-slate-400">USED:</span>
+          <span id="storage-used-counter" class="text-cyan-300 font-semibold">0 B</span>
+        </div>
+
+        <button type="button" id="lock-vault-btn" title="Lock Vault & Wipe RAM Key (Ctrl+L)"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-amber-400/10 text-amber-300 border border-amber-400/30 hover:bg-amber-400 hover:text-[#0b0c10] transition-colors">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span>Lock Vault</span>
+        </button>
+
+        <button type="button" id="open-security-modal-btn" title="Security Center"
+          class="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-lg bg-[#14161d] border border-[#232734] text-slate-300 hover:text-emerald-300 hover:border-emerald-400/30 transition-colors text-xs font-mono">
+          <svg class="w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+          <span class="hidden sm:inline">Security</span>
+        </button>
+
+        <button type="button" id="sign-out-btn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#14161d] border border-[#232734] text-slate-300 hover:text-white hover:border-slate-500 transition-colors">
+          Sign Out
+        </button>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8">
+
+    <!-- STATE 1: Loading Spinner -->
+    <section id="view-loading" class="py-24 flex flex-col items-center justify-center text-center space-y-4">
+      <div class="w-8 h-8 rounded-full border-2 border-[#232734] border-t-cyan-400 animate-spin"></div>
+      <p class="text-xs font-mono text-slate-400">VERIFYING VAULT LOCK...</p>
+    </section>
+
+    <!-- STATE 2: Authentication Screen (Unauthenticated) -->
+    <section id="view-auth" class="hidden max-w-md mx-auto py-8 sm:py-14">
+      <div class="vault-card rounded-2xl p-6 sm:p-8 space-y-6 shadow-2xl">
+        <div class="space-y-2 text-center">
+          <div class="w-11 h-11 rounded-2xl bg-cyan-400/10 border border-cyan-400/25 text-cyan-400 flex items-center justify-center mx-auto mb-3">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </div>
+          <h1 class="text-xl font-bold text-white tracking-tight">GH-42A Private Vault</h1>
+          <p id="auth-subtitle" class="text-xs text-slate-400 leading-relaxed">
+            Layer 1 Gate: Sign in with your owner account. Unauthorized accounts are blocked and logged.
+          </p>
+        </div>
+
+        <!-- Google Sign-In Button -->
+        <button type="button" id="google-signin-btn" class="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-white text-slate-900 font-semibold text-sm hover:bg-slate-100 transition-colors">
+          <svg class="w-4 h-4" viewBox="0 0 24 24">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
+
+        <div class="relative flex items-center justify-center">
+          <div class="border-t border-[#232734] w-full"></div>
+          <span class="bg-[#14161d] px-3 text-[11px] font-mono text-slate-500">OR EMAIL</span>
+          <div class="border-t border-[#232734] w-full"></div>
+        </div>
+
+        <!-- Email / Password Form -->
+        <form id="email-auth-form" class="space-y-3.5" novalidate>
+          <div>
+            <label for="auth-email" class="block text-[11px] font-mono text-slate-400 mb-1">EMAIL ADDRESS</label>
+            <input type="email" id="auth-email" required placeholder="you@domain.com"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-[#0e1016] border border-[#232734] text-sm text-white placeholder-slate-600 focus:outline-none focus:border-cyan-400 transition-colors" />
+          </div>
+          <div>
+            <label for="auth-password" class="block text-[11px] font-mono text-slate-400 mb-1">PASSWORD</label>
+            <input type="password" id="auth-password" required placeholder="••••••••"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-[#0e1016] border border-[#232734] text-sm text-white placeholder-slate-600 focus:outline-none focus:border-cyan-400 transition-colors" />
+          </div>
+
+          <div id="auth-error-box" class="hidden p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-mono text-rose-300"></div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <button type="submit" data-mode="signin" class="auth-submit-btn px-4 py-2.5 rounded-xl text-xs font-semibold bg-cyan-400 text-[#0b0c10] hover:bg-cyan-300 transition-colors">
+              Sign In
+            </button>
+            <button type="submit" data-mode="signup" class="auth-submit-btn px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#0e1016] text-slate-200 border border-[#232734] hover:border-slate-500 transition-colors">
+              Create Account
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- STATE 2.5: Secondary Vault Master Passcode Gate (Setup or Unlock) -->
+    <section id="view-passcode" class="hidden max-w-md mx-auto py-8 sm:py-14">
+      <div class="vault-card rounded-2xl p-6 sm:p-8 space-y-6 shadow-2xl border-cyan-400/25">
+        <div class="space-y-2 text-center">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-400/10 border border-emerald-400/25 text-emerald-400 flex items-center justify-center mx-auto mb-3">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+            </svg>
+          </div>
+          <div class="text-[11px] font-mono text-emerald-400 tracking-wider uppercase">LAYER 2 // ZERO-KNOWLEDGE KEY</div>
+          <h2 id="passcode-title" class="text-xl font-bold text-white tracking-tight">Unlock Vault Master Passcode</h2>
+          <p id="passcode-subtitle" class="text-xs text-slate-400 leading-relaxed">
+            Enter your Vault Master Passcode to derive your AES-256-GCM encryption key locally in browser memory.
+          </p>
+        </div>
+
+        <form id="passcode-form" class="space-y-4" novalidate>
+          <div>
+            <label for="vault-passcode-input" class="block text-[11px] font-mono text-slate-400 mb-1">MASTER PASSCODE / PIN</label>
+            <input type="password" id="vault-passcode-input" required autocomplete="off" placeholder="Enter master passcode..."
+              class="w-full px-4 py-3 rounded-xl bg-[#0e1016] border border-[#232734] text-sm font-mono text-white placeholder-slate-600 focus:outline-none focus:border-emerald-400 transition-colors" />
+          </div>
+
+          <div id="passcode-confirm-group" class="hidden">
+            <label for="vault-passcode-confirm" class="block text-[11px] font-mono text-slate-400 mb-1">CONFIRM MASTER PASSCODE</label>
+            <input type="password" id="vault-passcode-confirm" autocomplete="off" placeholder="Re-enter passcode to confirm..."
+              class="w-full px-4 py-3 rounded-xl bg-[#0e1016] border border-[#232734] text-sm font-mono text-white placeholder-slate-600 focus:outline-none focus:border-emerald-400 transition-colors" />
+          </div>
+
+          <div id="passcode-error-box" class="hidden p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-mono text-rose-300"></div>
+
+          <button type="submit" id="passcode-submit-btn" class="w-full py-3 px-4 rounded-xl text-xs font-mono font-semibold bg-emerald-400 text-[#0b0c10] hover:bg-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+            Derive Key &amp; Unlock Vault
+          </button>
+        </form>
+
+        <div class="pt-3 border-t border-[#232734] flex items-center justify-between text-[11px] font-mono text-slate-500">
+          <span id="passcode-owner-label" class="truncate max-w-[200px]">owner</span>
+          <button type="button" id="passcode-signout-btn" class="text-slate-400 hover:text-white underline">
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATE 3: Access Denied Screen (Non-Owner Account) -->
+    <section id="view-denied" class="hidden max-w-md mx-auto py-12 sm:py-20">
+      <div class="vault-card rounded-2xl p-8 text-center space-y-5 border-rose-500/30">
+        <div class="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+          </svg>
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-mono text-rose-400 tracking-wider uppercase">403 // UNAUTHORIZED UID</div>
+          <h2 class="text-xl font-bold text-white">Access Denied — Private Vault</h2>
+          <p class="text-xs text-slate-400 leading-relaxed pt-1">
+            This GH-42A instance is permanently locked to another owner account. Viewing, uploading, and modifying vault contents are disabled.
+          </p>
+        </div>
+        <div class="p-3 rounded-xl bg-[#0e1016] border border-[#232734] text-[11px] font-mono text-slate-400 break-all">
+          Signed in as: <span id="denied-user-info" class="text-slate-200">—</span>
+        </div>
+        <button type="button" id="denied-signout-btn" class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-[#0e1016] text-slate-200 border border-[#232734] hover:border-slate-500 transition-colors">
+          Sign Out &amp; Switch Account
+        </button>
+      </div>
+    </section>
+
+    <!-- STATE 4: Owner Vault Workspace -->
+    <section id="view-vault" class="hidden space-y-6">
+      
+      <!-- Mobile Storage Bar -->
+      <div class="md:hidden flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#14161d] border border-[#232734] text-xs font-mono">
+        <span class="text-slate-400">STORAGE USED</span>
+        <span id="storage-used-mobile" class="text-cyan-300 font-semibold">0 B</span>
+      </div>
+
+      <!-- 1. Drag-and-Drop Upload Zone + E2EE Toggle Bar -->
+      <div class="space-y-3">
+        <!-- E2EE Control Strip -->
+        <div class="vault-card rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="text-xs font-mono text-slate-200">End-to-End Encrypt Uploads (AES-256-GCM)</span>
+          </div>
+          <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+            <input type="checkbox" id="e2ee-toggle" checked class="sr-only peer" />
+            <div class="w-9 h-5 bg-[#0e1016] border border-[#232734] rounded-full peer peer-checked:bg-emerald-400/20 peer-checked:border-emerald-400 relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-3.5 after:h-3.5 after:rounded-full after:bg-slate-400 peer-checked:after:bg-emerald-400 peer-checked:after:translate-x-4 after:transition-all"></div>
+            <span id="e2ee-toggle-label" class="text-[11px] font-mono font-semibold text-emerald-300">ENABLED</span>
+          </label>
+        </div>
+
+        <div id="dropzone" tabindex="0" role="button" aria-label="Upload files"
+          class="vault-card rounded-2xl p-8 sm:p-10 text-center cursor-pointer border-dashed border-2 border-[#232734] hover:border-cyan-400/50 transition-all group">
+          <input type="file" id="file-input" multiple class="hidden" />
+          
+          <div class="w-12 h-12 rounded-2xl bg-cyan-400/10 border border-cyan-400/20 text-cyan-400 flex items-center justify-center mx-auto mb-4 group-hover:scale-105 transition-transform">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+
+          <h2 class="text-base sm:text-lg font-semibold text-white">
+            Drop files here or <span class="text-cyan-400 underline decoration-cyan-400/40 underline-offset-4">browse</span>
+          </h2>
+          <p class="text-xs font-mono text-slate-400 mt-1.5">
+            Images, videos, audio, PDFs, archives, or code &bull; Encrypted locally before upload
+          </p>
+        </div>
+
+        <!-- Real-Time Upload Progress Container -->
+        <div id="upload-progress-list" class="hidden space-y-2"></div>
+
+        <!-- 2. Quick "Drop a Note / Link" Collapsible Bar -->
+        <div class="vault-card rounded-xl overflow-hidden">
+          <button type="button" id="toggle-note-btn" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/[0.02] transition-colors">
+            <div class="flex items-center gap-2.5">
+              <span class="w-6 h-6 rounded-lg bg-emerald-400/10 border border-emerald-400/25 text-emerald-400 flex items-center justify-center">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+              </span>
+              <span class="text-xs sm:text-sm font-medium text-slate-200">Drop a Note / Link</span>
+              <span class="hidden sm:inline text-xs font-mono text-slate-500">— Save plain text snippets or URLs directly</span>
+            </div>
+            <svg id="note-chevron" class="w-4 h-4 text-slate-400 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <form id="note-form" class="hidden p-4 pt-2 border-t border-[#232734] space-y-3 bg-[#0e1016]/60">
+            <input type="text" id="note-title" placeholder="Optional title (e.g., API Key, Reference URL, Snippet)"
+              class="w-full px-3.5 py-2 rounded-xl bg-[#0e1016] border border-[#232734] text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 transition-colors" />
+            <textarea id="note-content" rows="3" required placeholder="Paste a link, command, or text note..."
+              class="w-full px-3.5 py-2.5 rounded-xl bg-[#0e1016] border border-[#232734] text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 transition-colors resize-y"></textarea>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" id="cancel-note-btn" class="px-3.5 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition-colors">
+                Cancel
+              </button>
+              <button type="submit" id="save-note-btn" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-400 text-[#0b0c10] hover:bg-emerald-300 transition-colors">
+                Save to Vault
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- 3. Filter Tabs & Search Controls -->
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-2">
+        <!-- Category Filter Tabs -->
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0" role="tablist">
+          <button type="button" data-filter="all" class="filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-semibold bg-cyan-400 text-[#0b0c10] transition-colors">
+            All
+          </button>
+          <button type="button" data-filter="images" class="filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-medium bg-[#14161d] text-slate-300 border border-[#232734] hover:border-slate-500 transition-colors">
+            Images
+          </button>
+          <button type="button" data-filter="media" class="filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-medium bg-[#14161d] text-slate-300 border border-[#232734] hover:border-slate-500 transition-colors">
+            Media
+          </button>
+          <button type="button" data-filter="docs" class="filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-medium bg-[#14161d] text-slate-300 border border-[#232734] hover:border-slate-500 transition-colors">
+            Docs &amp; Files
+          </button>
+          <button type="button" data-filter="notes" class="filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-medium bg-[#14161d] text-slate-300 border border-[#232734] hover:border-slate-500 transition-colors">
+            Notes
+          </button>
+        </div>
+
+        <!-- Search Input -->
+        <div class="relative w-full md:w-64">
+          <svg class="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="search-input" placeholder="Search files or notes..."
+            class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[#14161d] border border-[#232734] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 transition-colors" />
+        </div>
+      </div>
+
+      <!-- 4. Vault Feed Grid -->
+      <div id="vault-empty-state" class="hidden vault-card rounded-2xl p-12 text-center space-y-2">
+        <p class="text-sm font-medium text-slate-300">Vault is empty</p>
+        <p class="text-xs font-mono text-slate-500">Drop files above or save a quick note to get started.</p>
+      </div>
+
+      <div id="vault-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+    </section>
+
+  </main>
+
+  <!-- Firebase Modular SDK (v11.6.1) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      signInWithCustomToken,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      deleteDoc,
+      addDoc,
+      collection,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import {
+      getStorage,
+      ref as storageRef,
+      uploadBytesResumable,
+      getDownloadURL,
+      deleteObject
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
+
+    // --- Environment & Firebase Configuration ---
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'gh-42a-vault';
+    const rawFirebaseConfig = typeof __firebase_config !== 'undefined'
+      ? JSON.parse(__firebase_config)
+      : {
+          // Fallback placeholder if run standalone without injected __firebase_config
+          apiKey: "YOUR_API_KEY",
+          authDomain: "YOUR_PROJECT.firebaseapp.com",
+          projectId: "YOUR_PROJECT_ID",
+          storageBucket: "YOUR_PROJECT.appspot.com",
+          messagingSenderId: "000000000000",
+          appId: "1:000000000000:web:000000000000"
+        };
+
+    const app = initializeApp(rawFirebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const storage = getStorage(app);
+
+    // Strict Firestore Paths per platform rules
+    const ownerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'config', 'owner');
+    const vaultCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'vault_items');
+    const securityLogsRef = collection(db, 'artifacts', appId, 'public', 'data', 'security_logs');
+
+    // --- Application & Zero-Knowledge Crypto State ---
+    let currentUser = null;
+    let ownerRecord = null;
+    let vaultCryptoKey = null; // AES-256-GCM CryptoKey held strictly in RAM
+    let vaultItems = [];
+    let decryptedNoteCache = new Map(); // id -> plaintext string (RAM only)
+    let decryptedThumbCache = new Map(); // id -> objectURL (RAM only)
+    let activeFilter = 'all';
+    let searchQuery = '';
+    let unsubscribeVault = null;
+    let unsubscribeLogs = null;
+
+    // Brute-Force Protection State
+    let failedPasscodeAttempts = 0;
+    let lockoutUntil = 0;
+    let lockoutInterval = null;
+
+    // Auto-Lock Inactivity Timer State
+    let autoLockMs = 300000; // Default 5 minutes
+    let autoLockTimer = null;
+
+    // --- DOM Elements ---
+    const views = {
+      loading: document.getElementById('view-loading'),
+      auth: document.getElementById('view-auth'),
+      passcode: document.getElementById('view-passcode'),
+      denied: document.getElementById('view-denied'),
+      vault: document.getElementById('view-vault'),
+    };
+
+    const statusDot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const headerOwnerControls = document.getElementById('header-owner-controls');
+    const storageUsedCounter = document.getElementById('storage-used-counter');
+    const storageUsedMobile = document.getElementById('storage-used-mobile');
+
+    // --- Web Crypto API Helpers (PBKDF2 + AES-256-GCM) ---
+    function bytesToBase64(bytes) {
+      let binary = '';
+      const len = bytes.byteLength;
+      for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    function base64ToBytes(b64) {
+      const binary = atob(b64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    async function deriveAesKeyFromPasscode(passcode, saltBytes) {
+      const enc = new TextEncoder();
+      const baseKey = await crypto.subtle.importKey(
+        'raw',
+        enc.encode(passcode),
+        'PBKDF2',
+        false,
+        ['deriveKey']
+      );
+      return crypto.subtle.deriveKey(
+        {
+          name: 'PBKDF2',
+          salt: saltBytes,
+          iterations: 100000,
+          hash: 'SHA-256'
+        },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    async function encryptBuffer(arrayBuffer, key) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const cipherBuffer = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv },
+        key,
+        arrayBuffer
+      );
+      return {
+        cipherBuffer,
+        ivBase64: bytesToBase64(iv)
+      };
+    }
+
+    async function decryptBuffer(cipherBuffer, ivBase64, key) {
+      const iv = base64ToBytes(ivBase64);
+      return crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv },
+        key,
+        cipherBuffer
+      );
+    }
+
+    async function encryptText(plainText, key) {
+      const enc = new TextEncoder();
+      const { cipherBuffer, ivBase64 } = await encryptBuffer(enc.encode(plainText), key);
+      return {
+        cipherBase64: bytesToBase64(new Uint8Array(cipherBuffer)),
+        ivBase64
+      };
+    }
+
+    async function decryptText(cipherBase64, ivBase64, key) {
+      const cipherBytes = base64ToBytes(cipherBase64);
+      const plainBuffer = await decryptBuffer(cipherBytes.buffer, ivBase64, key);
+      return new TextDecoder().decode(plainBuffer);
+    }
+
+    // --- Security Audit Logger ---
+    async function logSecurityEvent(eventType, detail, severity = 'info') {
+      try {
+        await addDoc(securityLogsRef, {
+          eventType,
+          detail,
+          severity,
+          actorUid: currentUser?.uid || 'anonymous',
+          actorEmail: currentUser?.email || 'unauthenticated',
+          createdAt: Date.now()
+        });
+      } catch (err) {
+        console.warn('Security audit write skipped:', err.message);
+      }
+    }
+
+    // --- UI Helpers ---
+    function switchView(target) {
+      Object.entries(views).forEach(([key, el]) => {
+        if (key === target) {
+          el.classList.remove('hidden');
+        } else {
+          el.classList.add('hidden');
+        }
+      });
+    }
+
+    function updateStatusBadge(state) {
+      if (state === 'unlocked') {
+        statusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+        statusText.textContent = 'AES-256 UNLOCKED';
+        statusText.className = 'text-emerald-300';
+        headerOwnerControls.classList.remove('hidden');
+        headerOwnerControls.classList.add('flex');
+      } else if (state === 'passcode-locked') {
+        statusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        statusText.textContent = 'PASSCODE LOCKED';
+        statusText.className = 'text-amber-300';
+        headerOwnerControls.classList.add('hidden');
+        headerOwnerControls.classList.remove('flex');
+      } else if (state === 'denied') {
+        statusDot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500';
+        statusText.textContent = 'LOCKED // DENIED';
+        statusText.className = 'text-rose-400';
+        headerOwnerControls.classList.add('hidden');
+        headerOwnerControls.classList.remove('flex');
+      } else {
+        statusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        statusText.textContent = 'LOCKED';
+        statusText.className = 'text-slate-400';
+        headerOwnerControls.classList.add('hidden');
+        headerOwnerControls.classList.remove('flex');
+      }
+    }
+
+    let toastTimer;
+    function showToast(msg, isError = false) {
+      const toast = document.getElementById('toast');
+      const dot = document.getElementById('toast-dot');
+      const text = document.getElementById('toast-msg');
+      text.textContent = msg;
+      dot.className = `w-2 h-2 rounded-full ${isError ? 'bg-rose-400' : 'bg-emerald-400'}`;
+      toast.classList.remove('opacity-0', 'translate-y-2');
+      toast.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        toast.classList.remove('opacity-100', 'translate-y-0');
+      }, 2800);
+    }
+
+    function copyText(text, label = 'Copied to clipboard') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(label);
+      } catch {
+        showToast('Clipboard copy failed', true);
+      }
+      document.body.removeChild(ta);
+    }
+
+    function askConfirmation(title, desc, okLabel = 'Delete') {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('confirm-modal');
+        document.getElementById('confirm-title').textContent = title;
+        document.getElementById('confirm-desc').textContent = desc;
+        const okBtn = document.getElementById('confirm-ok-btn');
+        const cancelBtn = document.getElementById('confirm-cancel-btn');
+        okBtn.textContent = okLabel;
+
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+
+        const cleanup = (result) => {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+          okBtn.removeEventListener('click', onOk);
+          cancelBtn.removeEventListener('click', onCancel);
+          resolve(result);
+        };
+
+        const onOk = () => cleanup(true);
+        const onCancel = () => cleanup(false);
+
+        okBtn.addEventListener('click', onOk);
+        cancelBtn.addEventListener('click', onCancel);
+      });
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    function formatTimestamp(ms) {
+      if (!ms) return '';
+      const d = new Date(ms);
+      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) +
+        ' · ' + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function classifyCategory(mimeType, itemType) {
+      if (itemType === 'note') return 'notes';
+      if (!mimeType) return 'docs';
+      if (mimeType.startsWith('image/')) return 'images';
+      if (mimeType.startsWith('video/') || mimeType.startsWith('audio/')) return 'media';
+      return 'docs';
+    }
+
+    function getFileExtension(name) {
+      if (!name || !name.includes('.')) return 'FILE';
+      return name.split('.').pop().toUpperCase().slice(0, 6);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function linkifyText(text) {
+      const escaped = escapeHtml(text);
+      const urlRegex = /(https?:\/\/[^\s]+)/g;
+      return escaped.replace(urlRegex, '<a href="$1" target="_blank" rel="noopener noreferrer" class="text-cyan-400 underline hover:text-cyan-300 break-all">$1</a>');
+    }
+
+    // --- RAM Wipe & Auto-Lock Inactivity Management ---
+    function wipeVaultMemory(reason = 'Vault locked & RAM key cleared') {
+      vaultCryptoKey = null;
+      decryptedNoteCache.clear();
+      decryptedThumbCache.forEach((url) => URL.revokeObjectURL(url));
+      decryptedThumbCache.clear();
+
+      if (unsubscribeVault) {
+        unsubscribeVault();
+        unsubscribeVault = null;
+      }
+      if (unsubscribeLogs) {
+        unsubscribeLogs();
+        unsubscribeLogs = null;
+      }
+      clearTimeout(autoLockTimer);
+
+      const grid = document.getElementById('vault-grid');
+      if (grid) grid.innerHTML = '';
+
+      if (currentUser && ownerRecord && ownerRecord.ownerUid === currentUser.uid) {
+        preparePasscodeGate();
+        updateStatusBadge('passcode-locked');
+        switchView('passcode');
+        showToast(reason);
+      }
+    }
+
+    function resetAutoLockTimer() {
+      clearTimeout(autoLockTimer);
+      if (!vaultCryptoKey || autoLockMs <= 0) return;
+      autoLockTimer = setTimeout(() => {
+        logSecurityEvent('AUTO_LOCK', 'Vault locked automatically due to inactivity', 'info');
+        wipeVaultMemory('Auto-locked due to inactivity');
+      }, autoLockMs);
+    }
+
+    ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'].forEach((evt) => {
+      window.addEventListener(evt, () => {
+        if (vaultCryptoKey) resetAutoLockTimer();
+      }, { passive: true });
+    });
+
+    // Keyboard Shortcut: Ctrl+L or Cmd+L locks vault immediately
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        if (vaultCryptoKey) {
+          e.preventDefault();
+          logSecurityEvent('MANUAL_LOCK', 'Owner locked vault via Ctrl+L shortcut', 'info');
+          wipeVaultMemory('Vault locked (Ctrl+L)');
+        }
+      }
+    });
+
+    document.getElementById('lock-vault-btn').addEventListener('click', () => {
+      if (!vaultCryptoKey) return;
+      logSecurityEvent('MANUAL_LOCK', 'Owner locked vault from header control', 'info');
+      wipeVaultMemory('Vault locked & encryption key cleared');
+    });
+
+    document.getElementById('autolock-select').addEventListener('change', (e) => {
+      autoLockMs = Number(e.target.value);
+      resetAutoLockTimer();
+      showToast(autoLockMs > 0 ? `Auto-lock set to ${autoLockMs / 60000} min` : 'Auto-lock disabled');
+    });
+
+    // --- Owner Lock & Authentication Flow ---
+    async function verifyAndEnforceOwnerLock(user) {
+      if (!user) {
+        vaultCryptoKey = null;
+        if (unsubscribeVault) {
+          unsubscribeVault();
+          unsubscribeVault = null;
+        }
+        if (unsubscribeLogs) {
+          unsubscribeLogs();
+          unsubscribeLogs = null;
+        }
+        updateStatusBadge('locked');
+        switchView('auth');
+        return;
+      }
+
+      try {
+        const snap = await getDoc(ownerDocRef);
+
+        if (!snap.exists() || !snap.data()?.ownerUid) {
+          // First authenticated user automatically claims permanent owner lock
+          const newOwnerData = {
+            ownerUid: user.uid,
+            ownerEmail: user.email || 'Token / Direct User',
+            claimedAt: Date.now()
+          };
+          await setDoc(ownerDocRef, newOwnerData);
+          ownerRecord = newOwnerData;
+          await logSecurityEvent('OWNER_CLAIMED', `Ownership claimed by ${newOwnerData.ownerEmail}`, 'info');
+          showToast('Layer 1 Owner Lock claimed');
+        } else {
+          ownerRecord = snap.data();
+        }
+
+        if (ownerRecord.ownerUid === user.uid) {
+          // Layer 1 Passed -> Proceed to Layer 2 Master Passcode Gate
+          document.getElementById('passcode-owner-label').textContent = user.email || user.uid.slice(0, 14) + '...';
+          document.getElementById('sec-owner-uid').textContent = ownerRecord.ownerUid;
+          document.getElementById('sec-owner-email').textContent = ownerRecord.ownerEmail || 'Unknown';
+          populateServerRules(ownerRecord.ownerUid);
+
+          await logSecurityEvent('AUTH_SIGNIN', `Owner authenticated (${user.email || user.uid})`, 'info');
+          preparePasscodeGate();
+          updateStatusBadge('passcode-locked');
+          switchView('passcode');
+        } else {
+          // Unauthorized Account -> Record in Audit Log, block & display Access Denied
+          await logSecurityEvent(
+            'UNAUTHORIZED_ACCESS_BLOCKED',
+            `Blocked non-owner sign-in attempt by ${user.email || user.uid}`,
+            'danger'
+          );
+          document.getElementById('denied-user-info').textContent = user.email || user.uid;
+          updateStatusBadge('denied');
+          switchView('denied');
+        }
+      } catch (err) {
+        console.error('Owner lock verification error:', err);
+        showToast('Error checking owner lock: ' + err.message, true);
+        switchView('auth');
+      }
+    }
+
+    function preparePasscodeGate() {
+      const titleEl = document.getElementById('passcode-title');
+      const subEl = document.getElementById('passcode-subtitle');
+      const confirmGroup = document.getElementById('passcode-confirm-group');
+      const submitBtn = document.getElementById('passcode-submit-btn');
+      const errBox = document.getElementById('passcode-error-box');
+      const inputEl = document.getElementById('vault-passcode-input');
+      const confirmEl = document.getElementById('vault-passcode-confirm');
+
+      errBox.classList.add('hidden');
+      inputEl.value = '';
+      confirmEl.value = '';
+
+      const isPasscodeConfigured = Boolean(ownerRecord?.kdfSalt && ownerRecord?.canaryCipher);
+      if (!isPasscodeConfigured) {
+        titleEl.textContent = 'Set Vault Master Passcode';
+        subEl.textContent = 'First-time setup: Create a master passcode to derive your local AES-256-GCM encryption key. Never stored on servers.';
+        confirmGroup.classList.remove('hidden');
+        submitBtn.textContent = 'Create Key & Unlock Vault';
+      } else {
+        titleEl.textContent = 'Unlock Vault Master Passcode';
+        subEl.textContent = 'Enter your Vault Master Passcode to derive your AES-256-GCM key locally in browser memory.';
+        confirmGroup.classList.add('hidden');
+        submitBtn.textContent = 'Derive Key & Unlock Vault';
+      }
+      setTimeout(() => inputEl.focus(), 50);
+    }
+
+    function startLockoutCountdown() {
+      const submitBtn = document.getElementById('passcode-submit-btn');
+      const errBox = document.getElementById('passcode-error-box');
+      clearInterval(lockoutInterval);
+
+      const tick = () => {
+        const remaining = Math.ceil((lockoutUntil - Date.now()) / 1000);
+        if (remaining <= 0) {
+          clearInterval(lockoutInterval);
+          submitBtn.disabled = false;
+          errBox.classList.add('hidden');
+          failedPasscodeAttempts = 0;
+        } else {
+          submitBtn.disabled = true;
+          errBox.textContent = `Too many failed attempts. Locked for ${remaining}s...`;
+          errBox.classList.remove('hidden');
+        }
+      };
+      tick();
+      lockoutInterval = setInterval(tick, 500);
+    }
+
+    document.getElementById('passcode-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!currentUser || ownerRecord?.ownerUid !== currentUser.uid) return;
+
+      if (Date.now() < lockoutUntil) {
+        startLockoutCountdown();
+        return;
+      }
+
+      const pass = document.getElementById('vault-passcode-input').value;
+      const confirmPass = document.getElementById('vault-passcode-confirm').value;
+      const errBox = document.getElementById('passcode-error-box');
+      const submitBtn = document.getElementById('passcode-submit-btn');
+      errBox.classList.add('hidden');
+
+      if (!pass || pass.length < 4) {
+        errBox.textContent = 'Passcode must be at least 4 characters.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      const isPasscodeConfigured = Boolean(ownerRecord?.kdfSalt && ownerRecord?.canaryCipher);
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Deriving AES-256 Key...';
+
+      try {
+        if (!isPasscodeConfigured) {
+          if (pass !== confirmPass) {
+            errBox.textContent = 'Passcodes do not match.';
+            errBox.classList.remove('hidden');
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Create Key & Unlock Vault';
+            return;
+          }
+
+          const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+          const derivedKey = await deriveAesKeyFromPasscode(pass, saltBytes);
+          const canary = await encryptText('GH-42A-VERIFIED-CANARY', derivedKey);
+
+          const updatedOwner = {
+            ...ownerRecord,
+            kdfSalt: bytesToBase64(saltBytes),
+            canaryCipher: canary.cipherBase64,
+            canaryIv: canary.ivBase64,
+            passcodeSetAt: Date.now()
+          };
+          await setDoc(ownerDocRef, updatedOwner);
+          ownerRecord = updatedOwner;
+          vaultCryptoKey = derivedKey;
+
+          await logSecurityEvent('PASSCODE_INITIALIZED', 'Master AES-256-GCM passcode configured', 'info');
+          showToast('Master Passcode configured & Vault unlocked');
+        } else {
+          const saltBytes = base64ToBytes(ownerRecord.kdfSalt);
+          const candidateKey = await deriveAesKeyFromPasscode(pass, saltBytes);
+
+          // Decrypt canary token to verify passcode without storing passcode
+          const decryptedCanary = await decryptText(ownerRecord.canaryCipher, ownerRecord.canaryIv, candidateKey);
+          if (decryptedCanary !== 'GH-42A-VERIFIED-CANARY') {
+            throw new Error('Canary mismatch');
+          }
+
+          vaultCryptoKey = candidateKey;
+          failedPasscodeAttempts = 0;
+          await logSecurityEvent('VAULT_UNLOCKED', 'AES-256-GCM key derived & vault unlocked', 'info');
+          showToast('Vault unlocked');
+        }
+
+        document.getElementById('vault-passcode-input').value = '';
+        document.getElementById('vault-passcode-confirm').value = '';
+        updateStatusBadge('unlocked');
+        switchView('vault');
+        resetAutoLockTimer();
+        subscribeToVaultItems();
+        subscribeToSecurityLogs();
+      } catch (err) {
+        failedPasscodeAttempts += 1;
+        await logSecurityEvent(
+          'PASSCODE_FAILED',
+          `Incorrect Vault Master Passcode attempt (#${failedPasscodeAttempts})`,
+          'warning'
+        );
+
+        if (failedPasscodeAttempts >= 3) {
+          lockoutUntil = Date.now() + 30000; // 30-second brute-force lockout
+          startLockoutCountdown();
+        } else {
+          errBox.textContent = `Invalid Master Passcode (${3 - failedPasscodeAttempts} attempt${3 - failedPasscodeAttempts === 1 ? '' : 's'} remaining).`;
+          errBox.classList.remove('hidden');
+        }
+      } finally {
+        if (Date.now() >= lockoutUntil) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = isPasscodeConfigured ? 'Derive Key & Unlock Vault' : 'Create Key & Unlock Vault';
+        }
+      }
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      verifyAndEnforceOwnerLock(user);
+    });
+
+    // If environment provides a custom auth token, authenticate with it automatically
+    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+      signInWithCustomToken(auth, __initial_auth_token).catch((err) => {
+        console.warn('Custom token sign-in skipped:', err);
+      });
+    }
+
+    // Google Sign-In
+    document.getElementById('google-signin-btn').addEventListener('click', async () => {
+      const errorBox = document.getElementById('auth-error-box');
+      errorBox.classList.add('hidden');
+      try {
+        const provider = new GoogleAuthProvider();
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove('hidden');
+      }
+    });
+
+    // Email / Password Sign-In & Sign-Up
+    let authActionMode = 'signin';
+    document.querySelectorAll('.auth-submit-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        authActionMode = btn.getAttribute('data-mode');
+      });
+    });
+
+    document.getElementById('email-auth-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim();
+      const password = document.getElementById('auth-password').value;
+      const errorBox = document.getElementById('auth-error-box');
+      errorBox.classList.add('hidden');
+
+      if (!email || !password) {
+        errorBox.textContent = 'Please provide both email and password.';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        if (authActionMode === 'signup') {
+          await createUserWithEmailAndPassword(auth, email, password);
+        } else {
+          await signInWithEmailAndPassword(auth, email, password);
+        }
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove('hidden');
+      }
+    });
+
+    // Sign Out Handlers
+    const handleSignOut = async () => {
+      try {
+        vaultCryptoKey = null;
+        decryptedNoteCache.clear();
+        decryptedThumbCache.forEach((url) => URL.revokeObjectURL(url));
+        decryptedThumbCache.clear();
+        clearTimeout(autoLockTimer);
+        await signOut(auth);
+        vaultItems = [];
+        renderVaultFeed();
+        showToast('Vault locked & signed out');
+      } catch (err) {
+        showToast('Sign out failed', true);
+      }
+    };
+    document.getElementById('sign-out-btn').addEventListener('click', handleSignOut);
+    document.getElementById('passcode-signout-btn').addEventListener('click', handleSignOut);
+    document.getElementById('denied-signout-btn').addEventListener('click', handleSignOut);
+
+    // --- 3-Tab Security Center Modal Controls ---
+    const securityModal = document.getElementById('security-modal');
+    document.getElementById('open-security-modal-btn').addEventListener('click', () => {
+      securityModal.classList.remove('hidden');
+      securityModal.classList.add('flex');
+    });
+    document.getElementById('close-security-modal').addEventListener('click', () => {
+      securityModal.classList.add('hidden');
+      securityModal.classList.remove('flex');
+    });
+
+    document.querySelectorAll('.sec-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-sec-tab');
+        document.querySelectorAll('.sec-tab-btn').forEach((b) => {
+          b.className = 'sec-tab-btn px-3.5 py-2.5 text-xs font-mono font-medium text-slate-400 border-b-2 border-transparent hover:text-slate-200 whitespace-nowrap';
+        });
+        btn.className = 'sec-tab-btn px-3.5 py-2.5 text-xs font-mono font-semibold text-cyan-300 border-b-2 border-cyan-400 whitespace-nowrap';
+
+        document.querySelectorAll('.sec-panel').forEach((panel) => panel.classList.add('hidden'));
+        document.getElementById(`sec-panel-${target}`).classList.remove('hidden');
+      });
+    });
+
+    document.querySelectorAll('.copy-code-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.getAttribute('data-copy-target');
+        const preEl = document.getElementById(targetId);
+        if (preEl) copyText(preEl.textContent, 'Configuration copied');
+      });
+    });
+
+    function populateServerRules(uid) {
+      const firestoreRules = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /artifacts/${appId}/public/data/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == "${uid}";
+    }
+  }
+}`;
+      const storageRules = `rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /vault/${appId}/${uid}/{allPaths=**} {
+      allow read, write: if request.auth != null && request.auth.uid == "${uid}";
+    }
+  }
+}`;
+      document.getElementById('code-firestore-rules').textContent = firestoreRules;
+      document.getElementById('code-storage-rules').textContent = storageRules;
+    }
+
+    document.getElementById('reset-owner-btn').addEventListener('click', async () => {
+      if (!currentUser || ownerRecord?.ownerUid !== currentUser.uid) return;
+      const confirmed = await askConfirmation(
+        'Reset Owner Lock & Passcode?',
+        'This clears the registered owner UID and Master Passcode verifier, then signs you out. Note: Previously encrypted items require the same passcode to decrypt.',
+        'Reset & Sign Out'
+      );
+      if (!confirmed) return;
+
+      try {
+        await logSecurityEvent('OWNER_RESET', 'Owner reset vault ownership & passcode lock', 'warning');
+        await deleteDoc(ownerDocRef);
+        securityModal.classList.add('hidden');
+        securityModal.classList.remove('flex');
+        await handleSignOut();
+        showToast('Owner lock cleared');
+      } catch (err) {
+        showToast('Failed to reset owner lock: ' + err.message, true);
+      }
+    });
+
+    // --- Real-Time Security Audit Log Subscription ---
+    function subscribeToSecurityLogs() {
+      if (!currentUser) return;
+      if (unsubscribeLogs) unsubscribeLogs();
+
+      unsubscribeLogs = onSnapshot(
+        securityLogsRef,
+        (snapshot) => {
+          const logs = [];
+          snapshot.forEach((docSnap) => {
+            logs.push({ id: docSnap.id, ...docSnap.data() });
+          });
+          logs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          renderAuditLogs(logs.slice(0, 40));
+        },
+        (err) => {
+          console.warn('Security logs listener error:', err);
+        }
+      );
+    }
+
+    function renderAuditLogs(logs) {
+      const listEl = document.getElementById('audit-log-list');
+      const countEl = document.getElementById('audit-count-badge');
+      countEl.textContent = `${logs.length} event${logs.length === 1 ? '' : 's'}`;
+
+      if (logs.length === 0) {
+        listEl.innerHTML = '<div class="text-xs font-mono text-slate-500 py-6 text-center">No audit events recorded yet.</div>';
+        return;
+      }
+
+      listEl.innerHTML = logs.map((log) => {
+        const badgeColor = log.severity === 'danger'
+          ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+          : log.severity === 'warning'
+            ? 'bg-amber-400/15 text-amber-300 border-amber-400/30'
+            : 'bg-emerald-400/10 text-emerald-300 border-emerald-400/25';
+
+        return `
+          <div class="p-3 rounded-xl bg-[#0e1016] border border-[#232734] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="space-y-1 min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${badgeColor}">
+                  ${escapeHtml(log.eventType)}
+                </span>
+                <span class="text-[11px] font-mono text-slate-500">${formatTimestamp(log.createdAt)}</span>
+              </div>
+              <p class="text-xs text-slate-300 break-words">${escapeHtml(log.detail)}</p>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // --- Real-Time Firestore Subscription (No complex queries) ---
+    function subscribeToVaultItems() {
+      if (!currentUser || !vaultCryptoKey) return;
+      if (unsubscribeVault) unsubscribeVault();
+
+      unsubscribeVault = onSnapshot(
+        vaultCollectionRef,
+        async (snapshot) => {
+          const items = [];
+          snapshot.forEach((docSnap) => {
+            items.push({ id: docSnap.id, ...docSnap.data() });
+          });
+          items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          vaultItems = items;
+          updateStorageCounter();
+          await hydrateEncryptedItems();
+          renderVaultFeed();
+        },
+        (err) => {
+          console.error('Vault snapshot error:', err);
+          showToast('Error syncing vault feed', true);
+        }
+      );
+    }
+
+    // Decrypt encrypted notes & image thumbnails into RAM for seamless display
+    async function hydrateEncryptedItems() {
+      if (!vaultCryptoKey) return;
+      for (const item of vaultItems) {
+        if (item.encrypted && item.type === 'note' && item.cipherContent && !decryptedNoteCache.has(item.id)) {
+          try {
+            const plain = await decryptText(item.cipherContent, item.iv, vaultCryptoKey);
+            decryptedNoteCache.set(item.id, plain);
+          } catch {
+            decryptedNoteCache.set(item.id, '[Unable to decrypt with current Master Passcode]');
+          }
+        } else if (item.encrypted && item.category === 'images' && item.downloadURL && !decryptedThumbCache.has(item.id)) {
+          try {
+            const res = await fetch(item.downloadURL);
+            const cipherBuf = await res.arrayBuffer();
+            const plainBuf = await decryptBuffer(cipherBuf, item.iv, vaultCryptoKey);
+            const blob = new Blob([plainBuf], { type: item.mimeType || 'image/png' });
+            decryptedThumbCache.set(item.id, URL.createObjectURL(blob));
+          } catch (err) {
+            console.warn('Image thumbnail decryption skipped:', err);
+          }
+        }
+      }
+    }
+
+    function updateStorageCounter() {
+      const totalBytes = vaultItems.reduce((acc, item) => acc + (Number(item.size) || 0), 0);
+      const formatted = formatBytes(totalBytes);
+      storageUsedCounter.textContent = formatted;
+      storageUsedMobile.textContent = formatted;
+    }
+
+    // --- E2EE Toggle UI Sync ---
+    const e2eeToggle = document.getElementById('e2ee-toggle');
+    const e2eeToggleLabel = document.getElementById('e2ee-toggle-label');
+    e2eeToggle.addEventListener('change', () => {
+      if (e2eeToggle.checked) {
+        e2eeToggleLabel.textContent = 'ENABLED';
+        e2eeToggleLabel.className = 'text-[11px] font-mono font-semibold text-emerald-300';
+      } else {
+        e2eeToggleLabel.textContent = 'STANDARD (UNENCRYPTED)';
+        e2eeToggleLabel.className = 'text-[11px] font-mono font-semibold text-amber-300';
+      }
+    });
+
+    // --- File Upload Logic (Client-Side AES-256-GCM + Firebase Storage + Firestore) ---
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('file-input');
+    const progressList = document.getElementById('upload-progress-list');
+
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.add('dropzone-active');
+      });
+    });
+
+    ['dragleave', 'drop'].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.remove('dropzone-active');
+      });
+    });
+
+    dropzone.addEventListener('drop', (e) => {
+      const files = e.dataTransfer?.files;
+      if (files && files.length > 0) {
+        handleFilesUpload(files);
+      }
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handleFilesUpload(e.target.files);
+        fileInput.value = '';
+      }
+    });
+
+    function handleFilesUpload(fileList) {
+      if (!currentUser || ownerRecord?.ownerUid !== currentUser.uid || !vaultCryptoKey) {
+        showToast('Unauthorized or locked vault upload blocked', true);
+        return;
+      }
+
+      const useEncryption = e2eeToggle.checked;
+      progressList.classList.remove('hidden');
+
+      Array.from(fileList).forEach(async (file) => {
+        const timestamp = Date.now();
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const path = `vault/${appId}/${currentUser.uid}/${timestamp}_${useEncryption ? safeName + '.enc' : safeName}`;
+        const fileRef = storageRef(storage, path);
+
+        // Create progress row UI
+        const rowId = `prog-${timestamp}-${Math.random().toString(36).slice(2, 7)}`;
+        const rowEl = document.createElement('div');
+        rowEl.id = rowId;
+        rowEl.className = 'vault-card rounded-xl p-3.5 space-y-2';
+        rowEl.innerHTML = `
+          <div class="flex items-center justify-between text-xs font-mono">
+            <span class="text-slate-200 truncate max-w-[70%]">${useEncryption ? '🔒 ' : ''}${escapeHtml(file.name)}</span>
+            <span class="prog-pct text-cyan-400">${useEncryption ? 'ENCRYPTING...' : '0%'}</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-[#0e1016] overflow-hidden">
+            <div class="prog-bar h-full bg-cyan-400 transition-all duration-150" style="width: 0%"></div>
+          </div>
+        `;
+        progressList.appendChild(rowEl);
+
+        let uploadPayload = file;
+        let ivBase64 = null;
+
+        try {
+          if (useEncryption) {
+            const rawBuffer = await file.arrayBuffer();
+            const encrypted = await encryptBuffer(rawBuffer, vaultCryptoKey);
+            uploadPayload = new Blob([encrypted.cipherBuffer], { type: 'application/octet-stream' });
+            ivBase64 = encrypted.ivBase64;
+          }
+        } catch (cryptoErr) {
+          console.error('Local encryption failed:', cryptoErr);
+          showToast(`Encryption failed for ${file.name}`, true);
+          rowEl.remove();
+          return;
+        }
+
+        const uploadTask = uploadBytesResumable(fileRef, uploadPayload);
+
+        uploadTask.on(
+          'state_changed',
+          (snapshot) => {
+            const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
+            const pctEl = rowEl.querySelector('.prog-pct');
+            const barEl = rowEl.querySelector('.prog-bar');
+            if (pctEl) pctEl.textContent = `${pct}%`;
+            if (barEl) barEl.style.width = `${pct}%`;
+          },
+          (error) => {
+            console.error('Upload failed:', error);
+            const pctEl = rowEl.querySelector('.prog-pct');
+            if (pctEl) {
+              pctEl.textContent = 'FAILED';
+              pctEl.className = 'prog-pct text-rose-400';
+            }
+            showToast(`Failed to upload ${file.name}`, true);
+          },
+          async () => {
+            try {
+              const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+              const category = classifyCategory(file.type, 'file');
+
+              await addDoc(vaultCollectionRef, {
+                type: 'file',
+                category,
+                name: file.name,
+                size: file.size,
+                mimeType: file.type || 'application/octet-stream',
+                downloadURL,
+                storagePath: path,
+                encrypted: useEncryption,
+                iv: ivBase64,
+                ownerUid: currentUser.uid,
+                createdAt: Date.now()
+              });
+
+              await logSecurityEvent(
+                'FILE_UPLOADED',
+                `Uploaded ${file.name} (${formatBytes(file.size)}) [${useEncryption ? 'AES-256-GCM' : 'Unencrypted'}]`,
+                'info'
+              );
+
+              const pctEl = rowEl.querySelector('.prog-pct');
+              const barEl = rowEl.querySelector('.prog-bar');
+              if (pctEl) {
+                pctEl.textContent = 'DONE';
+                pctEl.className = 'prog-pct text-emerald-400';
+              }
+              if (barEl) barEl.className = 'prog-bar h-full bg-emerald-400';
+
+              setTimeout(() => {
+                rowEl.remove();
+                if (progressList.children.length === 0) {
+                  progressList.classList.add('hidden');
+                }
+              }, 1400);
+            } catch (dbErr) {
+              console.error('Metadata save failed:', dbErr);
+              showToast('Uploaded file, but metadata failed to save', true);
+            }
+          }
+        );
+      });
+    }
+
+    // --- Quick Note / Link Collapsible Bar ---
+    const toggleNoteBtn = document.getElementById('toggle-note-btn');
+    const noteForm = document.getElementById('note-form');
+    const noteChevron = document.getElementById('note-chevron');
+    const cancelNoteBtn = document.getElementById('cancel-note-btn');
+
+    function setNoteDrawer(open) {
+      if (open) {
+        noteForm.classList.remove('hidden');
+        noteChevron.classList.add('rotate-180');
+        document.getElementById('note-content').focus();
+      } else {
+        noteForm.classList.add('hidden');
+        noteChevron.classList.remove('rotate-180');
+      }
+    }
+
+    toggleNoteBtn.addEventListener('click', () => {
+      setNoteDrawer(noteForm.classList.contains('hidden'));
+    });
+
+    cancelNoteBtn.addEventListener('click', () => {
+      noteForm.reset();
+      setNoteDrawer(false);
+    });
+
+    noteForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!currentUser || ownerRecord?.ownerUid !== currentUser.uid || !vaultCryptoKey) return;
+
+      const titleVal = document.getElementById('note-title').value.trim();
+      const contentVal = document.getElementById('note-content').value.trim();
+      if (!contentVal) return;
+
+      const saveBtn = document.getElementById('save-note-btn');
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Encrypting & Saving...';
+
+      const useEncryption = e2eeToggle.checked;
+
+      try {
+        const byteSize = new Blob([titleVal + contentVal]).size;
+        let noteDoc = {
+          type: 'note',
+          category: 'notes',
+          name: titleVal || 'Quick Note',
+          size: byteSize,
+          encrypted: useEncryption,
+          ownerUid: currentUser.uid,
+          createdAt: Date.now()
+        };
+
+        if (useEncryption) {
+          const encNote = await encryptText(contentVal, vaultCryptoKey);
+          noteDoc.cipherContent = encNote.cipherBase64;
+          noteDoc.iv = encNote.ivBase64;
+        } else {
+          noteDoc.content = contentVal;
+        }
+
+        await addDoc(vaultCollectionRef, noteDoc);
+        await logSecurityEvent(
+          'NOTE_SAVED',
+          `Saved note "${noteDoc.name}" [${useEncryption ? 'AES-256-GCM' : 'Unencrypted'}]`,
+          'info'
+        );
+
+        noteForm.reset();
+        setNoteDrawer(false);
+        showToast(useEncryption ? 'Encrypted note saved to vault' : 'Note saved to vault');
+      } catch (err) {
+        console.error('Error saving note:', err);
+        showToast('Failed to save note', true);
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save to Vault';
+      }
+    });
+
+    // --- Filter Tabs & Search Input ---
+    document.querySelectorAll('.filter-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        activeFilter = tab.getAttribute('data-filter');
+        document.querySelectorAll('.filter-tab').forEach((t) => {
+          t.className = 'filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-medium bg-[#14161d] text-slate-300 border border-[#232734] hover:border-slate-500 transition-colors';
+        });
+        tab.className = 'filter-tab shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-mono font-semibold bg-cyan-400 text-[#0b0c10] transition-colors';
+        renderVaultFeed();
+      });
+    });
+
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      searchQuery = e.target.value.trim().toLowerCase();
+      renderVaultFeed();
+    });
+
+    // --- Render Vault Cards ---
+    function renderVaultFeed() {
+      const grid = document.getElementById('vault-grid');
+      const emptyState = document.getElementById('vault-empty-state');
+
+      const filtered = vaultItems.filter((item) => {
+        const matchesTab = activeFilter === 'all' || item.category === activeFilter;
+        if (!matchesTab) return false;
+        if (!searchQuery) return true;
+
+        const noteText = item.encrypted ? (decryptedNoteCache.get(item.id) || '') : (item.content || '');
+        const haystack = `${item.name || ''} ${noteText}`.toLowerCase();
+        return haystack.includes(searchQuery);
+      });
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '';
+        emptyState.classList.remove('hidden');
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+      grid.innerHTML = filtered.map((item) => buildCardHTML(item)).join('');
+    }
+
+    function buildCardHTML(item) {
+      const dateStr = formatTimestamp(item.createdAt);
+      const sizeStr = formatBytes(item.size);
+      const safeName = escapeHtml(item.name);
+      const encTag = item.encrypted
+        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-400/10 text-emerald-300 border border-emerald-400/25">E2EE</span>`
+        : '';
+
+      // 1. Note Card
+      if (item.type === 'note') {
+        const displayNote = item.encrypted
+          ? (decryptedNoteCache.get(item.id) || 'Decrypting...')
+          : (item.content || '');
+
+        return `
+          <article class="vault-card rounded-2xl p-5 flex flex-col justify-between gap-4">
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-400/10 text-emerald-300 border border-emerald-400/25">
+                    NOTE
+                  </span>
+                  ${encTag}
+                </div>
+                <span class="text-[11px] font-mono text-slate-500">${dateStr}</span>
+              </div>
+              <h3 class="text-sm font-semibold text-white truncate" title="${safeName}">${safeName}</h3>
+              <div class="p-3 rounded-xl bg-[#0e1016] border border-[#232734] text-xs font-mono text-slate-300 whitespace-pre-wrap break-words max-h-36 overflow-y-auto leading-relaxed">${linkifyText(displayNote)}</div>
+            </div>
+
+            <div class="pt-3 border-t border-[#232734] flex items-center justify-between gap-2">
+              <button type="button" data-action="copy-note" data-id="${item.id}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono bg-[#0e1016] text-emerald-300 border border-[#232734] hover:border-emerald-400/40 transition-colors">
+                Copy Text
+              </button>
+              <button type="button" data-action="delete" data-id="${item.id}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors" title="Delete Note">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+              </button>
+            </div>
+          </article>
+        `;
+      }
+
+      // 2. Image Card
+      if (item.category === 'images') {
+        const previewSrc = item.encrypted
+          ? (decryptedThumbCache.get(item.id) || 'https://placehold.co/600x400/14161d/22d3ee?text=Encrypted+Image')
+          : item.downloadURL;
+
+        return `
+          <article class="vault-card rounded-2xl overflow-hidden flex flex-col justify-between">
+            <div>
+              <div data-action="preview" data-id="${item.id}" class="cursor-pointer aspect-video w-full bg-[#0e1016] border-b border-[#232734] overflow-hidden relative group">
+                <img src="${escapeHtml(previewSrc)}" alt="${safeName}" loading="lazy"
+                  onerror="this.src='https://placehold.co/600x400/14161d/64748b?text=Image+Preview'"
+                  class="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300" />
+              </div>
+              <div class="p-4 pb-3 space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-sm font-semibold text-white truncate" title="${safeName}">${safeName}</h3>
+                  ${encTag}
+                </div>
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>${sizeStr}</span>
+                  <span>${dateStr}</span>
+                </div>
+              </div>
+            </div>
+            ${buildFileActionsFooter(item)}
+          </article>
+        `;
+      }
+
+      // 3. Media (Audio / Video) Card
+      if (item.category === 'media') {
+        const isVideo = (item.mimeType || '').startsWith('video/');
+        const playerMarkup = item.encrypted
+          ? `<div data-action="preview" data-id="${item.id}" class="cursor-pointer p-5 bg-[#0e1016] border-b border-[#232734] flex flex-col items-center justify-center min-h-[120px] text-center space-y-1.5 hover:bg-white/[0.02] transition-colors">
+               <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-400/10 text-emerald-300 border border-emerald-400/25">ENCRYPTED ${isVideo ? 'VIDEO' : 'AUDIO'}</span>
+               <span class="text-xs font-mono text-cyan-300">Click to Decrypt &amp; Stream</span>
+             </div>`
+          : (isVideo
+              ? `<video src="${escapeHtml(item.downloadURL)}" controls preload="metadata" class="w-full aspect-video bg-black border-b border-[#232734]"></video>`
+              : `<div class="p-4 bg-[#0e1016] border-b border-[#232734] flex flex-col justify-center min-h-[110px]">
+                   <div class="text-[10px] font-mono text-cyan-400 mb-2">AUDIO STREAM</div>
+                   <audio src="${escapeHtml(item.downloadURL)}" controls preload="metadata" class="w-full h-9"></audio>
+                 </div>`);
+
+        return `
+          <article class="vault-card rounded-2xl overflow-hidden flex flex-col justify-between">
+            <div>
+              ${playerMarkup}
+              <div class="p-4 pb-3 space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-sm font-semibold text-white truncate" title="${safeName}">${safeName}</h3>
+                  ${encTag}
+                </div>
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>${sizeStr}</span>
+                  <span>${dateStr}</span>
+                </div>
+              </div>
+            </div>
+            ${buildFileActionsFooter(item)}
+          </article>
+        `;
+      }
+
+      // 4. Document / General File Card
+      const ext = getFileExtension(item.name);
+      return `
+        <article class="vault-card rounded-2xl p-5 flex flex-col justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="shrink-0 w-12 h-12 rounded-xl bg-cyan-400/10 border border-cyan-400/25 flex items-center justify-center font-mono text-xs font-bold text-cyan-300">
+              ${escapeHtml(ext)}
+            </div>
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-white truncate" title="${safeName}">${safeName}</h3>
+                ${encTag}
+              </div>
+              <div class="text-xs font-mono text-cyan-300/90">${sizeStr}</div>
+              <div class="text-[11px] font-mono text-slate-500">${dateStr}</div>
+            </div>
+          </div>
+          ${buildFileActionsFooter(item, true)}
+        </article>
+      `;
+    }
+
+    function buildFileActionsFooter(item, isDocCard = false) {
+      const containerClass = isDocCard
+        ? 'pt-3 border-t border-[#232734] flex items-center justify-between gap-2'
+        : 'px-4 py-3 border-t border-[#232734] flex items-center justify-between gap-2 bg-[#0e1016]/40';
+
+      return `
+        <div class="${containerClass}">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" data-action="preview" data-id="${item.id}"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono bg-[#14161d] text-slate-200 border border-[#232734] hover:border-cyan-400/40 transition-colors">
+              Preview
+            </button>
+            <button type="button" data-action="download" data-id="${item.id}"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono bg-cyan-400/10 text-cyan-300 border border-cyan-400/25 hover:bg-cyan-400 hover:text-[#0b0c10] transition-colors">
+              Download
+            </button>
+            <button type="button" data-action="copy-link" data-id="${item.id}"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono bg-[#14161d] text-slate-400 border border-[#232734] hover:text-slate-200 transition-colors" title="Copy Storage URL">
+              Link
+            </button>
+          </div>
+          <button type="button" data-action="delete" data-id="${item.id}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors" title="Delete File">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      `;
+    }
+
+    // --- On-the-Fly Decryption Helper for File Preview & Download ---
+    async function fetchDecryptedBlob(item) {
+      const response = await fetch(item.downloadURL);
+      if (!response.ok) throw new Error('Failed to fetch file from storage');
+      const rawBuffer = await response.arrayBuffer();
+
+      if (item.encrypted) {
+        if (!vaultCryptoKey) throw new Error('Vault key not loaded in memory');
+        const decryptedBuffer = await decryptBuffer(rawBuffer, item.iv, vaultCryptoKey);
+        return new Blob([decryptedBuffer], { type: item.mimeType || 'application/octet-stream' });
+      }
+      return new Blob([rawBuffer], { type: item.mimeType || 'application/octet-stream' });
+    }
+
+    // --- Inline Preview Modal Controls ---
+    const previewModal = document.getElementById('preview-modal');
+    let activePreviewUrl = null;
+    let activePreviewItem = null;
+
+    function closePreviewModal() {
+      previewModal.classList.add('hidden');
+      previewModal.classList.remove('flex');
+      document.getElementById('preview-body').innerHTML = '';
+      if (activePreviewUrl) {
+        URL.revokeObjectURL(activePreviewUrl);
+        activePreviewUrl = null;
+      }
+      activePreviewItem = null;
+    }
+
+    document.getElementById('close-preview-modal').addEventListener('click', closePreviewModal);
+    document.getElementById('preview-download-btn').addEventListener('click', () => {
+      if (activePreviewItem) triggerItemDownload(activePreviewItem);
+    });
+
+    async function openItemPreview(item) {
+      activePreviewItem = item;
+      const bodyEl = document.getElementById('preview-body');
+      const titleEl = document.getElementById('preview-title');
+      const encBadge = document.getElementById('preview-enc-badge');
+
+      titleEl.textContent = item.name;
+      if (item.encrypted) {
+        encBadge.classList.remove('hidden');
+      } else {
+        encBadge.classList.add('hidden');
+      }
+
+      bodyEl.innerHTML = `<div class="text-xs font-mono text-cyan-300 py-12">${item.encrypted ? 'Decrypting in RAM...' : 'Loading preview...'}</div>`;
+      previewModal.classList.remove('hidden');
+      previewModal.classList.add('flex');
+
+      try {
+        const blob = await fetchDecryptedBlob(item);
+        activePreviewUrl = URL.createObjectURL(blob);
+        const mime = item.mimeType || '';
+
+        if (mime.startsWith('image/')) {
+          bodyEl.innerHTML = `<img src="${activePreviewUrl}" alt="${escapeHtml(item.name)}" class="max-h-[70vh] w-auto rounded-xl object-contain" />`;
+        } else if (mime.startsWith('video/')) {
+          bodyEl.innerHTML = `<video src="${activePreviewUrl}" controls autoplay class="max-h-[70vh] w-full rounded-xl bg-black"></video>`;
+        } else if (mime.startsWith('audio/')) {
+          bodyEl.innerHTML = `<div class="w-full max-w-md p-6 rounded-xl bg-[#14161d] border border-[#232734] space-y-3">
+            <div class="text-xs font-mono text-cyan-300 truncate">${escapeHtml(item.name)}</div>
+            <audio src="${activePreviewUrl}" controls autoplay class="w-full"></audio>
+          </div>`;
+        } else if (mime === 'application/pdf') {
+          bodyEl.innerHTML = `<iframe src="${activePreviewUrl}" class="w-full h-[70vh] rounded-xl border border-[#232734]"></iframe>`;
+        } else if (mime.startsWith('text/') || /\.(json|md|js|ts|py|html|css|txt|csv|xml|yaml|yml)$/i.test(item.name)) {
+          const textContent = await blob.text();
+          bodyEl.innerHTML = `<pre class="w-full max-h-[70vh] overflow-auto p-4 rounded-xl bg-[#14161d] border border-[#232734] text-xs font-mono text-slate-200 whitespace-pre-wrap break-words">${escapeHtml(textContent)}</pre>`;
+        } else {
+          bodyEl.innerHTML = `<div class="text-center space-y-3 py-10">
+            <p class="text-sm text-slate-300">Binary file decrypted in browser memory (${formatBytes(blob.size)}).</p>
+            <p class="text-xs font-mono text-slate-500">Click Download above to save the decrypted file to your device.</p>
+          </div>`;
+        }
+      } catch (err) {
+        bodyEl.innerHTML = `<div class="text-xs font-mono text-rose-400 py-10">Decryption / preview failed: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function triggerItemDownload(item) {
+      try {
+        showToast(item.encrypted ? 'Decrypting file for download...' : 'Preparing download...');
+        const blob = await fetchDecryptedBlob(item);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = item.name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      } catch (err) {
+        showToast('Download failed: ' + err.message, true);
+      }
+    }
+
+    // --- Event Delegation for Card Actions (Preview, Download, Copy Link, Copy Note, Delete) ---
+    document.getElementById('vault-grid').addEventListener('click', async (e) => {
+      const targetEl = e.target.closest('[data-action]');
+      if (!targetEl) return;
+
+      const action = targetEl.getAttribute('data-action');
+      const id = targetEl.getAttribute('data-id');
+      const item = vaultItems.find((v) => v.id === id);
+      if (!item) return;
+
+      if (action === 'preview') {
+        openItemPreview(item);
+      } else if (action === 'download') {
+        triggerItemDownload(item);
+      } else if (action === 'copy-link' && item.downloadURL) {
+        copyText(item.downloadURL, item.encrypted ? 'Encrypted storage URL copied' : 'Download link copied');
+      } else if (action === 'copy-note') {
+        const plain = item.encrypted ? decryptedNoteCache.get(item.id) : item.content;
+        if (plain) copyText(plain, 'Note text copied');
+      } else if (action === 'delete') {
+        const confirmed = await askConfirmation(
+          `Delete "${item.name}"?`,
+          'This item will be permanently removed from your vault.',
+          'Delete Permanently'
+        );
+        if (!confirmed) return;
+
+        try {
+          if (item.type === 'file' && item.storagePath) {
+            const fileRef = storageRef(storage, item.storagePath);
+            await deleteObject(fileRef).catch((storageErr) => {
+              console.warn('Storage object already missing or inaccessible:', storageErr);
+            });
+          }
+          await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'vault_items', item.id));
+          await logSecurityEvent('ITEM_DELETED', `Deleted "${item.name}" from vault`, 'info');
+          showToast('Item deleted');
+        } catch (err) {
+          console.error('Delete failed:', err);
+          showToast('Failed to delete item: ' + err.message, true);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
